@@ -17,6 +17,7 @@ main{max-width:780px;margin:auto;padding:18px 0 32px}.top{display:flex;justify-c
 <section class="panel"><div class="label">Market contract · YES side</div><div class="grid" style="margin-top:12px"><div class="metric"><span class="label">YES bid</span><b id="bid">—</b></div><div class="metric"><span class="label">YES ask</span><b id="ask">—</b></div><div class="metric"><span class="label">Midpoint</span><b id="mid">—</b></div></div><div class="small" id="marketmeta" style="margin-top:12px">Waiting for market data…</div></section>
 <section class="panel"><div class="signal"><div><div class="label">BTC PRO · TRADE DECISION</div><strong id="signal" class="no-setup">WAIT</strong></div><div style="text-align:right"><div class="label">Signal strength</div><strong id="rsi">—</strong></div></div><div class="grid" style="margin-top:13px"><div class="metric"><span class="label">Direction</span><b id="direction">—</b></div><div class="metric"><span class="label">Entry action</span><b id="entryaction">DON’T ENTER</b></div><div class="metric"><span class="label">Price zone</span><b id="pricezone">—</b></div></div><div class="reason" id="reason">Collecting fast live price observations. No signal is a guarantee.</div><div class="grid" style="margin-top:13px"><div class="metric"><span class="label">EMA 9</span><b id="ema9">—</b></div><div class="metric"><span class="label">EMA 21</span><b id="ema21">—</b></div><div class="metric"><span class="label">Spread</span><b id="spread">—</b></div></div></section>
 <section class="panel"><div style="display:flex;justify-content:space-between;align-items:center"><div><div class="label">Live market price candles</div><div class="small">Selected market · 1-minute candles · updates every 2 seconds</div></div><div class="pill" id="points">0 points</div></div><canvas id="chart" width="900" height="280" aria-label="YES price candlestick chart"></canvas></section>
+<section class="panel"><div class="label">UNDERLYING BTC · LIVE CONFIRMATION</div><div class="grid" style="margin-top:12px"><div class="metric"><span class="label">BTC spot</span><b id="btcspot">—</b></div><div class="metric"><span class="label">1-minute move</span><b id="btcmove">—</b></div><div class="metric"><span class="label">BTC trend</span><b id="btctrend">COLLECTING</b></div></div><div class="reason" id="btcnote">Underlying BTC spot is checked separately from the Kalshi contract price. Agreement is a confirmation filter, not a win probability.</div></section>
 <section class="panel"><div class="label">SECURE KALSHI ACCOUNT</div><div class="signal" style="margin-top:10px"><div><strong id="accountstatus" style="font-size:18px">NOT CONNECTED</strong><div class="small" id="accountenv">API credentials are stored in Cloudflare Secrets</div></div><div style="text-align:right"><div class="label">Available balance</div><strong id="accountbalance" style="font-size:20px">—</strong></div></div><div class="actions" style="margin-top:14px"><button class="btn" id="connectaccount">Test secure connection</button></div><div class="reason" id="accountnote">This checks your private Kalshi API connection without placing any trades. Never paste your private key into this page.</div></section>
 <section class="panel" id="tradingRules">
 <div class="label">GRAPH AUTO-TRADING RULES</div>
@@ -34,7 +35,7 @@ main{max-width:780px;margin:auto;padding:18px 0 32px}.top{display:flex;justify-c
 </main>
 <script>
 const API='/api/kalshi', $=id=>document.getElementById(id);
-let active=null,history=[],markets=[],cursor=null,loading=false,busy=false,poll=null,deferred=null;
+let active=null,history=[],markets=[],spotHistory=[],cursor=null,loading=false,busy=false,poll=null,deferred=null;
 const cents=n=>Number.isFinite(n)?(n*100).toFixed(1)+'¢':'—';
 async function json(path){const u=new URL(path,location.href);u.searchParams.set('_graph_ts',Date.now());const r=await fetch(u,{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('HTTP '+r.status);return r.json()}
 function price(m){const b=Number(m.yes_bid_dollars??(m.yes_bid!=null?m.yes_bid/100:NaN)),a=Number(m.yes_ask_dollars??(m.yes_ask!=null?m.yes_ask/100:NaN)),l=Number(m.last_price_dollars??(m.last_price!=null?m.last_price/100:NaN));if(b>0&&a>0)return(b+a)/2;if(l>0)return l;if(b>0)return b;return null}
@@ -56,6 +57,89 @@ async function loadMarkets(){
 async function selectMarket(t){const m=markets.find(x=>x.ticker===t);if(!m)return;active=m;history=[];$('signal').textContent='NO SETUP';$('reason').textContent='Loading selected market…';try{const d=await json(API+'/markets/'+encodeURIComponent(t));active=d.market||d;render()}catch(e){$('reason').textContent='Market data error: '+e.message}}
 function ema(a,p){if(!a.length)return null;const k=2/(p+1);return a.reduce((v,x,i)=>i?x*k+v*(1-k):x,a[0])}
 function draw(){const c=$('chart'),x=c.getContext('2d'),w=c.width,h=c.height;x.clearRect(0,0,w,h);x.strokeStyle='#283344';for(let i=0;i<5;i++){const y=15+i*(h-35)/4;x.beginPath();x.moveTo(45,y);x.lineTo(w-10,y);x.stroke()}if(!history.length){x.fillStyle='#91a0b5';x.font='18px system-ui';x.fillText('WAITING FOR LIVE MARKET PRICE…',65,Math.round(h/2));x.font='12px system-ui';x.fillText('Choose an open BTC 15-minute market above',65,Math.round(h/2)+24);return}const map=new Map();history.forEach(v=>{const k=Math.floor(v.t/60000);let b=map.get(k);if(!b)map.set(k,{o:v.p,h:v.p,l:v.p,c:v.p});else{b.h=Math.max(b.h,v.p);b.l=Math.min(b.l,v.p);b.c=v.p}});const bars=[...map.values()],all=bars.flatMap(b=>[b.h,b.l]);let lo=Math.min(...all),hi=Math.max(...all),pad=Math.max((hi-lo)*.12,.005);lo=Math.max(0,lo-pad);hi+=pad;if(hi-lo<.01){lo=Math.max(0,lo-.01);hi+=.01}const top=15,bottom=h-20,ph=bottom-top,step=(w-65)/Math.max(1,bars.length),bw=Math.max(5,Math.min(22,step*.58));bars.forEach((b,i)=>{const px=48+i*step+step/2,y=v=>top+(hi-v)/(hi-lo)*ph,color=b.c>=b.o?'#35d39a':'#ff555d';x.strokeStyle=color;x.fillStyle=color;x.lineWidth=2;x.beginPath();x.moveTo(px,y(b.h));x.lineTo(px,y(b.l));x.stroke();const yo=y(b.o),yc=y(b.c);x.fillRect(px-bw/2,Math.min(yo,yc),bw,Math.max(2,Math.abs(yc-yo)))});x.fillStyle='#91a0b5';x.font='16px system-ui';x.fillText(cents(hi),4,24);x.fillText(cents(lo),4,h-10)}
+async function loadUnderlyingBTC(){try{const d=await json('/api/spot?asset=BTC');const n=Number(d?.data?.amount);if(!Number.isFinite(n)||n<=0)throw Error('Invalid BTC spot response');const now=Date.now();spotHistory.push({t:now,p:n});spotHistory=spotHistory.filter(z=>now-z.t<=300000).slice(-150);$('btcspot').textContent='
+ if(!active)return;
+ const bid=Number(active.yes_bid_dollars??(active.yes_bid!=null?active.yes_bid/100:NaN)),ask=Number(active.yes_ask_dollars??(active.yes_ask!=null?active.yes_ask/100:NaN)),p=price(active),spread=bid>0&&ask>0?ask-bid:null;
+ const noAsk=Number.isFinite(bid)?1-bid:null;
+ $('spot').textContent=cents(p);$('spotchange').textContent='YES contract price · '+active.ticker;$('bid').textContent=cents(Number.isFinite(bid)?bid:null);$('ask').textContent=cents(Number.isFinite(ask)?ask:null);$('mid').textContent=cents(p);$('spread').textContent=spread!=null?(spread*100).toFixed(1)+'¢':'—';
+ $('marketname').textContent=(active.title||active.subtitle||active.ticker)+' · '+active.ticker;
+ const volume=Number(active.volume_24h_fp??active.volume_24h??active.volume_fp??0);$('marketmeta').textContent='Status: '+(active.status||'unknown')+' · 24h volume: '+(Number.isFinite(volume)?volume.toLocaleString():'—');
+ if(p!=null){const now=Date.now();if(!history.length||now-history[history.length-1].t>=1800)history.push({t:now,p});history=history.filter(z=>now-z.t<=360000).slice(-360)}
+ const v=history.map(z=>z.p),e9=ema(v.slice(-9),9),e21=ema(v.slice(-21),21);$('ema9').textContent=cents(e9);$('ema21').textContent=cents(e21);
+ let gains=0,losses=0;for(let i=Math.max(1,v.length-14);i<v.length;i++){const d=v[i]-v[i-1];if(d>0)gains+=d;else losses-=d}const rsi=v.length>=15?(losses===0?100:100-100/(1+gains/losses)):null;
+ const m5=v.length>=4?v.at(-1)-v.at(-4):null,m15=v.length>=8?v.at(-1)-v.at(-8):null,m30=v.length>=15?v.at(-1)-v.at(-15):null;
+ let score=0,checks=0,notes=[];
+ if(e9!=null&&e21!=null&&v.length>=21){checks++;if(e9>e21){score++;notes.push('EMA trend up')}else if(e9<e21){score--;notes.push('EMA trend down')}}
+ if(m5!=null){checks++;if(m5>0.002){score++;notes.push('5-second momentum up')}else if(m5< -0.002){score--;notes.push('5-second momentum down')}}
+ if(m15!=null){checks++;if(m15>0.004){score++;notes.push('15-second momentum up')}else if(m15< -0.004){score--;notes.push('15-second momentum down')}}
+ if(m30!=null){checks++;if(m30>0.006){score++;notes.push('30-second trend up')}else if(m30< -0.006){score--;notes.push('30-second trend down')}}
+ if(rsi!=null){checks++;if(rsi>=52&&rsi<=72){score++;notes.push('RSI bullish')}else if(rsi<=48&&rsi>=28){score--;notes.push('RSI bearish')}}
+ const spreadC=spread==null?null:spread*100,goodSpread=spreadC!=null&&spreadC<=4,badSpread=spreadC!=null&&spreadC>8,goodVolume=volume>=20,yesEntry=Number.isFinite(ask)?ask:p,noEntry=noAsk;
+ const spotMove=spotHistory.length>=2?(spotHistory.at(-1).p/spotHistory[0].p-1)*100:null;\n if(spotMove!=null){checks++;if(spotMove>0.025){score++;notes.push('Underlying BTC spot trend up')}else if(spotMove< -0.025){score--;notes.push('Underlying BTC spot trend down')}}\n const ready=v.length>=30&&checks>=5;
+ let sig='WAIT',direction='WAIT',entry='WAIT',zone='—',reason='Building fast signal history: '+v.length+' of 30 observations.',quality='BUILDING';
+ if(ready){
+  const up=score>=3,down=score<=-3,entryPrice=up?yesEntry:down?noEntry:null;
+  if(badSpread){sig='DON’T ENTER';reason='Spread is too wide ('+spreadC.toFixed(1)+'¢). Wait for tighter pricing.'}
+  else if(!goodSpread){sig='DON’T ENTER';reason='Live bid/ask spread is unavailable or too wide.'}
+  else if(!goodVolume){sig='DON’T ENTER';reason='Reported market volume is too low for this entry filter.'}
+  else if(up||down){
+   direction=up?'YES':'NO';
+   if(entryPrice!=null&&entryPrice>=0.08&&entryPrice<=0.92){
+    entry=entryPrice<=0.45?'BUY WHEN LOW':entryPrice>=0.55?'BUY WHEN HIGH':'WAIT FOR BETTER PRICE';zone=entryPrice<=0.45?'LOW PRICE':entryPrice>=0.55?'HIGH PRICE':'MID PRICE';sig='ENTER '+direction;quality='STRONG · '+Math.abs(score)+'/'+checks;
+    reason=(up?'YES contract momentum is stronger. ':'NO contract momentum is stronger. ')+notes.join('; ')+'. '+(entryPrice<=0.45?'The selected side is relatively cheap.':entryPrice>=0.55?'The selected side is expensive; only consider it if you accept the smaller payout.':'The selected side is mid-priced; wait for a better entry.')+' Check fees and the live ask before acting.';
+   }else{sig='DON’T ENTER';reason='The selected side is near a price extreme. Avoid chasing.'}
+  }else if(Math.abs(score)>=2){direction=score>0?'YES LEAN':'NO LEAN';quality='MODERATE · '+Math.abs(score)+'/'+checks;reason='Some indicators agree, but entry confirmation is missing. '+notes.join('; ')+'.'}
+  else{quality='WEAK · '+Math.abs(score)+'/'+checks;reason='Momentum is mixed. No clean YES or NO entry.'}
+ }
+ $('signal').textContent=sig;$('signal').className=sig==='ENTER YES'?'higher':(sig==='ENTER NO'||sig==='DON’T ENTER')?'lower':'no-setup';
+ $('direction').textContent=direction;$('direction').style.color=direction==='YES'?'#35d39a':direction==='NO'?'#ff555d':'#f4c96b';
+ $('entryaction').textContent=entry;$('entryaction').style.color=entry==='BUY WHEN LOW'?'#35d39a':entry==='BUY WHEN HIGH'?'#f4c96b':'#ff555d';
+ $('pricezone').textContent=zone;$('pricezone').style.color=zone==='LOW PRICE'?'#35d39a':zone==='HIGH PRICE'?'#f4c96b':'#91a0b5';
+ $('rsi').textContent=quality;$('reason').textContent=reason+(rsi==null?'':' RSI '+rsi.toFixed(0)+'.');
+ $('points').textContent=history.length+' fast samples';draw();
+ const close=new Date(active.close_time||active.expiration_time||active.latest_expiration_time||0).getTime(),left=Math.max(0,Math.floor((close-Date.now())/1000));$('timer').textContent=close?String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0'):'—';
+}
+async function tick(){if(busy)return;busy=true;$('refresh').disabled=true;$('refresh').textContent='Refreshing…';try{await loadUnderlyingBTC();if(active){const d=await json(API+'/markets/'+encodeURIComponent(active.ticker));active=d.market||d;render()}$('dot').classList.add('live');$('connection').textContent='LIVE';$('updated').textContent='Updated '+new Date().toLocaleTimeString()}catch(e){$('dot').classList.remove('live');$('connection').textContent='DATA ISSUE';$('reason').textContent=e.message;$('updated').textContent=e.message;$('signal').textContent='NO SETUP'}finally{$('refresh').disabled=false;$('refresh').textContent='Refresh now';busy=false}}
+function schedule(){clearTimeout(poll);if(!document.hidden)poll=setTimeout(async()=>{await tick();schedule()},2000)}
+async function testAccount(){
+  const button=$('connectaccount');
+  button.disabled=true;
+  button.textContent='Checking…';
+  $('accountstatus').textContent='CONNECTING…';
+  $('accountstatus').style.color='#f4c96b';
+  $('accountnote').textContent='Checking your private Kalshi API connection. No trades will be placed.';
+  try{
+    const response=await fetch('/api/account/test',{cache:'no-store',signal:AbortSignal.timeout(15000)});
+    const data=await response.json();
+    if(!response.ok) throw new Error(data.detail||data.error||('HTTP '+response.status));
+    if(data.connected!==true) throw new Error(data.detail||data.error||'Kalshi did not confirm the connection.');
+    $('accountstatus').textContent='CONNECTED';
+    $('accountstatus').style.color='#35d39a';
+    $('accountenv').textContent='Kalshi '+String(data.environment||'account').toUpperCase();
+    const balance=Number(data.balance);
+    $('accountbalance').textContent=Number.isFinite(balance)?'$'+(balance/100).toFixed(2):'Connected';
+    $('accountnote').textContent='Private account authentication succeeded. This test did not place an order.';
+  }catch(error){
+    $('accountstatus').textContent='NOT CONNECTED';
+    $('accountstatus').style.color='#ff9298';
+    $('accountnote').textContent=error.name==='TimeoutError'?'Connection timed out. Please try again.':String(error.message||error);
+  }finally{
+    button.disabled=false;
+    button.textContent='Test secure connection';
+  }
+}
+$('connectaccount').onclick=testAccount;
+$('refresh').onclick=async()=>{await tick();schedule()};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){tick().then(schedule)}else clearTimeout(poll)});
+loadMarkets().then(()=>{tick();schedule()});
+setInterval(()=>{if(active){const close=new Date(active.close_time||active.expiration_time||active.latest_expiration_time||0).getTime(),left=Math.max(0,Math.floor((close-Date.now())/1000));$('timer').textContent=close?String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0'):'—'}},1000);
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferred=e;$('install').hidden=false});
+$('install').onclick=async()=>{if(deferred){deferred.prompt();await deferred.userChoice;deferred=null;$('install').hidden=true}};
+if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+
+
+</script></body></html>
++n.toLocaleString('en-US',{maximumFractionDigits:2});if(spotHistory.length>=2){const first=spotHistory[0].p,move=(n/first-1)*100;$('btcmove').textContent=(move>=0?'+':'')+move.toFixed(3)+'%';$('btctrend').textContent=move>0.025?'UP':move< -0.025?'DOWN':'FLAT';$('btctrend').style.color=move>0.025?'#35d39a':move< -0.025?'#ff555d':'#f4c96b';$('btcnote').textContent='BTC spot move across the current session: '+(move>=0?'+':'')+move.toFixed(3)+'%. This is independent confirmation; it does not establish the Kalshi settlement outcome.'}return n}catch(e){$('btcnote').textContent='Underlying BTC feed unavailable: '+e.message;return null}}
 function render(){
  if(!active)return;
  const bid=Number(active.yes_bid_dollars??(active.yes_bid!=null?active.yes_bid/100:NaN)),ask=Number(active.yes_ask_dollars??(active.yes_ask!=null?active.yes_ask/100:NaN)),p=price(active),spread=bid>0&&ask>0?ask-bid:null;
