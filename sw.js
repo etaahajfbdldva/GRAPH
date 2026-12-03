@@ -1,4 +1,4 @@
-const CACHE='graph-btc15m-v5';
+const CACHE='graph-btc15m-v6';
 const CORE=['./','./index.html','./manifest.webmanifest','./icon.svg'];
 self.addEventListener('install',event=>{
   self.skipWaiting();
