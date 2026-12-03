@@ -56,16 +56,24 @@ let accountCheckBusy=false;
 async function checkAccountConnection(){
  if(accountCheckBusy)return;accountCheckBusy=true;
  const status=$('accountStatus'),details=$('accountDetails'),envLabel=$('accountEnvironment'),button=$('checkAccount');
- if(status)status.textContent='CHECKING…';
- if(button)button.disabled=true;
+ if(status)status.textContent='CHECKING…';if(button)button.disabled=true;
  try{
-  const r=await fetch('/api/account/test',{cache:'no-store'});
-  const d=await r.json().catch(()=>({}));
+  const r=await fetch('/api/account/test',{cache:'no-store'}),d=await r.json().catch(()=>({}));
   if(!r.ok||d.connected!==true)throw Error(d.error||d.message||('HTTP '+r.status));
-  status.textContent='ACCOUNT CONNECTED';status.className='green';
-  envLabel.textContent=String(d.environment||'CONNECTED').toUpperCase();
+  if(status){status.textContent='ACCOUNT CONNECTED';status.className='green'}
+  if(envLabel)envLabel.textContent=String(d.environment||'CONNECTED').toUpperCase();
   const balance=Number(d.balance);
-  details.textContent='Kalshi authenticated successfully.'+(Number.isFinite(balance)?' Available balance: const u=new URL(url,location.href);u.searchParams.set('_t',Date.now());const r=await fetch(u,{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);return r.json()}
+  if(details)details.textContent='Kalshi authenticated successfully.'+(Number.isFinite(balance)?' Available balance: $'+(balance/100).toFixed(2)+'.':'');
+ }catch(e){
+  if(status){status.textContent='ACCOUNT NOT CONNECTED';status.className='red'}
+  if(envLabel)envLabel.textContent='AUTH ERROR';
+  if(details)details.textContent=(e.message||'Connection failed')+' Check the Kalshi API key ID and private-key secrets in Cloudflare Worker settings. Never paste private credentials into this page or chat.';
+ }finally{accountCheckBusy=false;if(button)button.disabled=false}
+}
+async function get(url){
+ const u=new URL(url,location.href);u.searchParams.set('_t',Date.now());
+ const r=await fetch(u,{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);return r.json();
+}
 let liveSpot=null,spotSocket=null,spotReconnectTimer=null;
 async function spot(){if(Number.isFinite(liveSpot))return liveSpot;const d=await get('/api/spot');const amount=Number(d.data?.amount);if(!Number.isFinite(amount))throw Error('BTC spot feed unavailable');return amount}
 function connectSpotSocket(){
@@ -91,11 +99,23 @@ function renderChart(){const c=$('chart'),x=c.getContext('2d'),w=c.width,h=c.hei
 let lastSellAlertKey='',sellAlertsEnabled=false;
 function updateSellAlert(active,reason){
  const panel=$('sellAlert'),title=$('sellAlertTitle'),detail=$('sellAlertText'),state=$('alertState');
- if(!panel)return;
- if(!active||!currentPosition){panel.classList.remove('show');state.textContent=sellAlertsEnabled?'ALERTS ON':'ALERTS OFF';lastSellAlertKey='';return}
+ if(!panel||!title||!detail||!state)return;
+ if(!active||!currentPosition){
+  panel.classList.remove('show');state.textContent=sellAlertsEnabled?'ALERTS ON':'ALERTS OFF';lastSellAlertKey='';return;
+ }
  const key=(market?.ticker||'')+':'+currentPosition.side;
  panel.classList.add('show');title.textContent='SELL '+currentPosition.side+' — EXIT SIGNAL';
- detail.textContent=reason+' · Current estimated P/L: '+(Number.isFinite(Number(currentPosition.estimated_net_pnl_dollars))?' '<div class="indicator"><span>'+name+'</span><b class="'+(good===true?'green':good===false?'red':'yellow')+'">'+value+'</b></div>'}
+ const pnl=Number(currentPosition.estimated_net_pnl_dollars);
+ detail.textContent=reason+' · Current estimated P/L: '+(Number.isFinite(pnl)?(pnl>=0?'+':'')+'$'+pnl.toFixed(2):'unavailable')+'. Review the live bid before selling.';
+ state.textContent='SELL SIGNAL';
+ if(key!==lastSellAlertKey){
+  lastSellAlertKey=key;
+  if(sellAlertsEnabled&&'Notification' in window&&Notification.permission==='granted'){
+   try{new Notification('GRAPH PRO: SELL '+currentPosition.side,{body:detail.textContent,tag:'graph-pro-sell-'+key})}catch(_){}
+  }
+  if(sellAlertsEnabled&&navigator.vibrate)navigator.vibrate([300,120,300]);
+ }
+}
 function analyze(){if(!market||btcSamples.length<2)return;const prices=btcSamples.map(x=>x.p),yes=samples.map(x=>x.p),spotNow=prices.at(-1),spot5=prices.length>150?spotNow-prices.at(-151):null,spot1=prices.length>30?spotNow-prices.at(-31):null,fast=ema(prices.slice(-9),9),slow=ema(prices.slice(-21),21),rv=rsi(prices),mc=macd(prices),yesNow=yes.at(-1),yes5=yes.length>150?yesNow-yes.at(-151):null;const bid=yesBid(market),ask=yesAsk(market),m=mid(market),spread=bid>0&&ask>0?ask-bid:null;const noAsk=bid>0?1-bid:null;const end=Date.parse(market.close_time||market.expiration_time||market.latest_expiration_time||'');const remain=Number.isFinite(end)?Math.max(0,(end-Date.now())/1000):null;
 let up=0,down=0,rows=[];function add(n,val,dir){if(dir>0)up++;else if(dir<0)down++;rows.push(setIndicator(n,val,dir>0?true:dir<0?false:null))}
 if(fast!=null&&slow!=null)add('EMA 9 vs EMA 21',fast>slow?'Bullish':'Bearish',fast>slow?1:-1);
